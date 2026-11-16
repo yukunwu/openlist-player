@@ -17,10 +17,28 @@ Media3 自带播放控件使用其内置翻译。云盘文件名、服务器返�
 
 ## 功能
 
+0.1.16 将电视横幅改为整张红底白字、无透明边的 640×360 PNG，提高旧桌面兼容性；
+电视卡片使用完整 16:9 横幅，手机方形图标不变。
+
+0.1.14 在原文件返回 HTTP 401/403/410 时自动重新解析地址，按原字节位置续读，
+Media3 与 VLC 共用，刷新次数受限。网络错误不再自动切解码内核；需要有效 OpenList 会话，
+外部播放器和 HLS/DASH 子资源不在自动刷新范围内。
+
+0.1.13 内嵌 LibVLC，与 Media3 并存，无需另外安装 VLC。新安装默认「自动」：
+Media3 播放/初始化报错后依次尝试 VLC 硬解优先、VLC 软件解码；各尝试一次，不循环。
+旧安装保留已有明确内核选择，可在侧栏「内核 → 自动」开启。长按文件可单次选择。
+首页菜单勾选并聚焦默认模式；播放页勾选并聚焦实际生效内核，另行标明自动回退已启用，
+信息栏也显示实际内核。画面比例同步控制 VLC 原生渲染，不再只改变外层视图。
+VLC 用于普通视频文件，HLS/DASH 继续使用 Media3；不会将缓冲或黑屏直接认定为失败，
+无法捕获原生进程崩溃。尚未在反馈问题的 Android 6 电视验收，不承诺已经修复 MKV。
+提供分架构 APK：32 位 ARM 电视选 `armeabi-v7a`，64 位 ARM 选 `arm64-v8a`；
+`universal` 包含全部四平台，只需安装其中一个。详见 [LibVLC 说明](docs/LIBVLC.md)。
+
 - 手动填写 OpenList 地址、用户名、密码与可选两步验证码，也可访客浏览。没有内置服务器或账号，登录表单默认留空。
 - 手机扫描一次性局域网二维码填写配置，发送后必须在电视确认，再点击登录；不需要安装配套手机应用。
 - 使用 OpenList API 分页浏览目录、获取 `raw_url` 播放地址；不是 WebDAV 客户端，也不是网页套壳。
-- 点击视频默认使用内置 Media3 播放器；长按文件行或长按遥控器确定键，选择内部或外部播放器。
+- 点击视频按所选内核模式在应用内播放；长按文件行或长按遥控器确定键，选择内部或外部播放器。
+- 外部播放器使用应用内列表，上下选择、确定打开、返回取消，绕过部分旧电视无法遥控的系统选择框；播放错误时也可选择外部播放器。MKV 内部编码仍依赖设备支持，详见兼容性说明。
 - 播放信息栏显示视频/音频信息；右下角菜单提供原始比例、4:3、16:9、拉伸铺满和播放速度。
 - 手机在空白画面左侧竖滑调节当前窗口亮度，右侧竖滑调节媒体音量，无需长按，滑动不弹出播放控制栏。
 - 手机画面锁定仅显示图标，2.5 秒后隐藏；触碰画面或按返回键暂时显示锁图标，再点击可见图标解锁。
@@ -80,7 +98,7 @@ Media3 自带播放控件使用其内置翻译。云盘文件名、服务器返�
 ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
 ```
 
-测试包：`app/build/outputs/apk/debug/app-debug.apk`。
+测试包：`app/build/outputs/apk/debug/app-<abi>-debug.apk`（通用包为 `app-universal-debug.apk`）。
 
 正式构建从 `~/.config/openlist-tv/signing.properties` 读取签名，或通过 `OPENLIST_SIGNING_PROPERTIES` 指定文件。
 配置项为 `storeFile`（keystore 绝对路径）、`storePassword`、`keyAlias`、`keyPassword`。不提供配置时生成未签名包。
@@ -90,7 +108,7 @@ Media3 自带播放控件使用其内置翻译。云盘文件名、服务器返�
 ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
 ```
 
-签名包：`app/build/outputs/apk/release/app-release.apk`。启用 R8 与资源压缩，非调试版本。
+签名包：`app/build/outputs/apk/release/app-<abi>-release.apk`（通用包为 `app-universal-release.apk`）。启用 R8 与资源压缩，非调试版本。
 升级必须复用同一证书并递增 `versionCode`。正式签名与本地 debug 签名不同，不能直接覆盖；不要为了安装擅自卸载或清数据。
 
 ## GitHub 自动构建与签名
@@ -118,7 +136,7 @@ keystore 仅临时写入 runner，签名后删除，不进缓存或产物。必�
 ## 安装
 
 ```sh
-adb -s <device> install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s <device> install -r app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
 adb -s <device> shell am start -n site.openlist.player/.MainActivity
 ```
 

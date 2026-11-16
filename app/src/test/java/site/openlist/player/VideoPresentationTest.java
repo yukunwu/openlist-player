@@ -18,6 +18,16 @@ public class VideoPresentationTest {
         assertEquals(.5f, VideoPresentation.brightness(.5f), .0001f);
     }
 
+    @Test public void vlcNativeAspectMatchesEachMode() {
+        assertEquals("4:3", VideoPresentation.vlcAspect(VideoPresentation.FOUR_THREE, 1920, 1080));
+        assertEquals("16:9", VideoPresentation.vlcAspect(VideoPresentation.SIXTEEN_NINE, 1440, 1080));
+        assertEquals("1920:1080", VideoPresentation.vlcAspect(VideoPresentation.STRETCH, 1920, 1080));
+        assertEquals("1440:1080", VideoPresentation.vlcAspect(VideoPresentation.STRETCH, 1440, 1080));
+        assertNull(VideoPresentation.vlcAspect(VideoPresentation.ORIGINAL, 1920, 1080));
+        assertNull(VideoPresentation.vlcAspect(VideoPresentation.STRETCH, 0, 0));
+        assertNull(VideoPresentation.vlcAspect(99, 1920, 1080));
+    }
+
     @Test public void metadataContainsMediaDetailsWithoutInstructionsOrUnknownNumbers() {
         Format video = new Format.Builder().setWidth(3840).setHeight(2160)
                 .setSampleMimeType("video/hevc").setFrameRate(23.976f).build();

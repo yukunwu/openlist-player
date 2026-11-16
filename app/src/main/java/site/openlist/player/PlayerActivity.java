@@ -32,19 +32,20 @@ import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.DefaultTimeBar;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.HashSet;
 import java.util.Set;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class PlayerActivity extends Activity {
-    private ExoPlayer player;
+    private Player player;
+    private int engine;
+    private boolean automatic, switching;
     private VideoPlayerView playerView;
     private TextView info;
     private LevelHud levelHud;
@@ -61,7 +62,11 @@ public final class PlayerActivity extends Activity {
     private final Set<Integer> consumedKeys = new HashSet<>();
     private OnBackInvokedCallback backCallback;
     private boolean stopping;
-    private long lastSeekKeyTime;
+    private final BrowserArt lockArt = new BrowserArt(BrowserArt.LOCK, TvStyle.ACCENT);
+    private final BrowserArt unlockArt = new BrowserArt(BrowserArt.UNLOCK, TvStyle.TEXT);
+    private final Runnable idleSeek = () -> {
+        if (input.seekIdle(android.os.SystemClock.uptimeMillis())) commitSeek();
+    };
     private float speed = 1;
     private final PlaybackGesture gesture = new PlaybackGesture();
     private float touchBrightness, touchVolume;
@@ -77,10 +82,12 @@ public final class PlayerActivity extends Activity {
         updateLockButton();
     };
     private String url, title;
-    private Map<String, String> headers;
+    private String sourceServer, sourcePath;
+    private MediaLink mediaLink;
     private long position;
     private boolean play = true;
     private boolean errorVisible;
+    private AlertDialog errorDialog, externalDialog;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -93,23 +100,48 @@ public final class PlayerActivity extends Activity {
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         url = getIntent().getStringExtra("url"); title = getIntent().getStringExtra("title");
         if (url == null || !Policy.mediaUrl(url)) { finish(); return; }
-        headers = new HashMap<>();
-        Object raw = getIntent().getSerializableExtra("headers");
-        if (raw instanceof Map) {
-            for (Map.Entry<?, ?> entry : ((Map<?, ?>) raw).entrySet()) {
-                if (entry.getKey() instanceof String && entry.getValue() instanceof String) {
-                    headers.put((String) entry.getKey(), (String) entry.getValue());
-                }
-            }
+        sourceServer = getIntent().getStringExtra("source_server");
+        sourcePath = getIntent().getStringExtra("source_path");
+        SessionStore session = new SessionStore(this);
+        MediaLink.Resolver resolver = null;
+        if (sourceServer != null && sourceServer.equals(session.server()) && sourcePath != null && sourcePath.startsWith("/")) {
+            String server = sourceServer, path = sourcePath;
+            resolver = () -> {
+                // The saved token goes only to this OpenList origin, never to the media source.
+                if (!server.equals(session.server())) throw new java.io.IOException("Session changed");
+                String token = session.token(server);
+                String fresh = new OpenListApi(server, token).post("/api/fs/get",
+                        new org.json.JSONObject().put("path", path).put("password", ""))
+                        .getJSONObject("data").optString("raw_url");
+                return fresh;
+            };
+        }
+        mediaLink = new MediaLink(url, resolver, android.os.SystemClock::elapsedRealtime);
+        int selection = PlaybackEngine.valid(getIntent().getIntExtra("engine", PlaybackEngine.AUTO));
+        automatic = selection == PlaybackEngine.AUTO;
+        engine = automatic ? PlaybackEngine.initial(this, selection, title) : PlaybackEngine.forFile(selection, title);
+        if (automatic) {
+            int active = getIntent().getIntExtra("active_engine", engine);
+            if (active >= PlaybackEngine.MEDIA3 && active <= PlaybackEngine.VLC_SOFTWARE)
+                engine = PlaybackEngine.forFile(active, title);
         }
         videoMode = VideoPresentation.validMode(getPreferences(MODE_PRIVATE).getInt("video_mode", 0));
         touchDevice = getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
                 && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK) != Configuration.UI_MODE_TYPE_TELEVISION;
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        position = getIntent().getLongExtra("position", 0);
         if (state != null) {
-            position = state.getLong("position"); play = state.getBoolean("play", true);
-            windowBrightness = state.getFloat("brightness", -1);
-            locked = state.getBoolean("locked", false); speed = state.getFloat("speed", 1);
+            automatic = state.getBoolean("automatic", automatic);
+            engine = PlaybackEngine.initial(state.getInt("active_engine", engine), title);
+        }
+        // An engine handoff restores controls/time, but must not restore the failed engine.
+        Bundle playbackState = state != null ? state : getIntent().getBundleExtra("playback_state");
+        if (playbackState != null) {
+            position = playbackState.getLong("position", position);
+            play = playbackState.getBoolean("play", true);
+            windowBrightness = playbackState.getFloat("brightness", -1);
+            locked = playbackState.getBoolean("locked", false);
+            speed = playbackState.getFloat("speed", 1);
         }
         if (windowBrightness >= 0) applyBrightness(windowBrightness, false);
         FrameLayout root = new FrameLayout(this);
@@ -143,6 +175,11 @@ public final class PlayerActivity extends Activity {
         // Insert before Media3's overflow sentinel so compact screens retain its overflow handling.
         basic.addView(ratioButton, Math.max(0, basic.getChildCount() - 1));
         basic.addView(speedButton, Math.max(0, basic.getChildCount() - 1));
+        if (engine != PlaybackEngine.MEDIA3) {
+            basic.addView(action(getString(R.string.audio_track), v -> showVlcTracks(false)), Math.max(0, basic.getChildCount() - 1));
+            basic.addView(action(getString(R.string.subtitle_track), v -> showVlcTracks(true)), Math.max(0, basic.getChildCount() - 1));
+        }
+        basic.addView(action(getString(R.string.playback_engine), v -> showEngines()), Math.max(0, basic.getChildCount() - 1));
         levelHud = new LevelHud(this); levelHud.setVisibility(View.GONE);
         FrameLayout.LayoutParams hud = new FrameLayout.LayoutParams(dp(58), dp(176), Gravity.CENTER_VERTICAL | Gravity.START);
         hud.leftMargin = dp(26); root.addView(levelHud, hud);
@@ -168,6 +205,8 @@ public final class PlayerActivity extends Activity {
         });
         setLocked(locked);
         playerView.requestFocus();
+        if (getIntent().getBooleanExtra("fallback_notice", false))
+            showFeedback(getString(R.string.engine_fallback, PlaybackEngine.labels(this)[engine]));
     }
 
     private int dp(int n) { return TvStyle.dp(this, n); }
@@ -251,8 +290,7 @@ public final class PlayerActivity extends Activity {
     }
 
     private void updateLockButton() {
-        lockButton.setImageDrawable(new BrowserArt(locked ? BrowserArt.LOCK : BrowserArt.UNLOCK,
-                locked ? TvStyle.ACCENT : TvStyle.TEXT));
+        lockButton.setImageDrawable(locked ? lockArt : unlockArt);
         lockButton.setBackground(TvStyle.browserBox(0x66000000, locked ? 0x99e50914 : 0));
         lockButton.setContentDescription(locked ? getString(R.string.unlock) : getString(R.string.lock));
         lockButton.setVisibility(touchDevice && (locked ? lockHintVisible : controlsVisible) ? View.VISIBLE : View.GONE);
@@ -364,16 +402,30 @@ public final class PlayerActivity extends Activity {
 
     private void initialize() {
         if (player != null) return;
-        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this).setEnableDecoderFallback(true);
-        player = new ExoPlayer.Builder(this, renderers)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(MediaHttpDataSource.factory(url, headers))).build();
-        player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
-                .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
-        player.setHandleAudioBecomingNoisy(true);
+        if (engine != PlaybackEngine.MEDIA3) {
+            try { player = new VlcPlayer(this, mediaLink, title, engine == PlaybackEngine.VLC_SOFTWARE); }
+            catch (java.io.IOException error) { throw new IllegalStateException("Media bridge unavailable"); }
+        } else {
+            DefaultRenderersFactory renderers = new DefaultRenderersFactory(this).setEnableDecoderFallback(true);
+            DefaultLoadControl load = new DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(30000, 120000, 2500, 5000)
+                    .setTargetBufferBytes(64 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false).build();
+            ExoPlayer exo = new ExoPlayer.Builder(this, renderers).setLoadControl(load)
+                    .setMediaSourceFactory(new DefaultMediaSourceFactory(MediaHttpDataSource.factory(mediaLink))).build();
+            player = exo;
+            exo.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
+            exo.setHandleAudioBecomingNoisy(true);
+        }
         playerView.setPlayer(player);
         player.addListener(new Player.Listener() {
-            @Override public void onPlaybackStateChanged(int state) { details(); }
+            @Override public void onPlaybackStateChanged(int state) {
+                if (automatic && state == Player.STATE_READY) PlaybackEngine.ready(PlayerActivity.this, title, engine);
+                if (state == Player.STATE_ENDED) new ResumeStore(PlayerActivity.this).save(sourceServer, sourcePath,
+                        player.getCurrentPosition(), player.getDuration(), true);
+                details();
+            }
             @Override public void onTracksChanged(Tracks tracks) { details(); }
             @Override public void onVideoSizeChanged(VideoSize size) { details(); }
             @Override public void onPlaybackParametersChanged(PlaybackParameters parameters) {
@@ -381,51 +433,171 @@ public final class PlayerActivity extends Activity {
                 speedButton.setText(PlaybackPolicy.SPEED_LABELS[PlaybackPolicy.speedIndex(speed)]);
             }
             @Override public void onPlayerError(PlaybackException error) {
-                if (errorVisible || isFinishing()) return;
-                errorVisible = true;
-                new AlertDialog.Builder(PlayerActivity.this).setTitle(getString(R.string.playback_error))
-                        .setMessage(getString(R.string.playback_error_detail, error.getErrorCodeName()))
-                        .setPositiveButton(getString(R.string.return_library), (a, b) -> finish())
-                        .setNegativeButton(getString(R.string.retry), (a, b) -> { errorVisible = false; player.prepare(); player.play(); })
-                        .setOnCancelListener(x -> errorVisible = false).show();
+                showPlaybackError(error.getErrorCodeName(), PlaybackRecovery.engineFallback(error.errorCode));
             }
         });
-        MediaItem.Builder item = new MediaItem.Builder().setUri(url);
-        String lower = title == null ? "" : title.toLowerCase(java.util.Locale.ROOT);
-        if (lower.endsWith(".m3u8")) item.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8);
-        if (lower.endsWith(".mpd")) item.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD);
-        player.setMediaItem(item.build());
+        MediaItem.Builder item = new MediaItem.Builder().setUri(mediaLink.url());
+        String mime = MediaType.mime(title);
+        if (mime != null) item.setMimeType(mime);
+        if (player instanceof VlcPlayer) ((VlcPlayer) player).setItem(item.build(), position, speed);
+        else player.setMediaItem(item.build());
         player.setPlaybackSpeed(speed);
         player.seekTo(position); player.setPlayWhenReady(play); player.prepare();
     }
 
     private void details() {
         if (player == null) return;
-        info.setText(VideoPresentation.details(player.getVideoFormat(), player.getAudioFormat(),
+        androidx.media3.common.Format video = player instanceof ExoPlayer ? ((ExoPlayer) player).getVideoFormat() : ((VlcPlayer) player).videoFormat();
+        androidx.media3.common.Format audio = player instanceof ExoPlayer ? ((ExoPlayer) player).getAudioFormat() : ((VlcPlayer) player).audioFormat();
+        info.setText((automatic ? getString(R.string.automatic_active, PlaybackEngine.labels(this)[engine]) : PlaybackEngine.labels(this)[engine]) + "  |  " + VideoPresentation.details(video, audio,
                 getString(R.string.loading_metadata), getString(R.string.channels)));
     }
 
-    @Override protected void onStart() { super.onStart(); stopping = false; initialize(); }
+    private void startPlayback() {
+        long requestedPosition = position;
+        boolean requestedPlay = play;
+        try { initialize(); }
+        catch (RuntimeException | LinkageError error) {
+            // OEM initialization failures may be synchronous, outside Player.Listener.
+            // Exception messages can contain signed media URLs; show only a fixed code.
+            releasePlayer();
+            position = requestedPosition; play = requestedPlay;
+            showPlaybackError("PLAYER_INITIALIZATION_FAILED");
+        }
+    }
+
+    private void showPlaybackError(String code) {
+        showPlaybackError(code, true);
+    }
+
+    private void showPlaybackError(String code, boolean decoderFailure) {
+        if (errorVisible || switching || stopping || isFinishing() || isDestroyed()) return;
+        int next = automatic && decoderFailure ? PlaybackEngine.next(engine, title) : -1;
+        if (next >= 0) {
+            switching = true;
+            // Leave native/Media3 callbacks before releasing the failed renderer.
+            playerView.post(() -> {
+                if (stopping || isFinishing() || isDestroyed()) { switching = false; return; }
+                restartEngine(PlaybackEngine.AUTO, next, true);
+            });
+            return;
+        }
+        errorVisible = true;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(R.string.playback_error)
+                .setMessage(getString(decoderFailure ? R.string.playback_error_detail : R.string.playback_network_detail, code))
+                .setPositiveButton(R.string.return_library, (a, b) -> finish())
+                .setNegativeButton(R.string.playback_options, null);
+        builder.setNeutralButton(R.string.external_player, null);
+        AlertDialog dialog = builder.create();
+        errorDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            if (errorDialog == dialog) { errorVisible = false; errorDialog = null; }
+        });
+        dialog.setOnShowListener(ignored -> {
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
+                dialog.dismiss();
+                errorVisible = false;
+                showRecovery();
+            });
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                externalDialog = ExternalPlayer.show(this, mediaLink.url(), title, this::finish);
+            });
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).requestFocus();
+        });
+        dialog.show();
+    }
+
+    private void releasePlayer() {
+        if (player == null) return;
+        commitSeek();
+        position = player.getCurrentPosition(); play = player.getPlayWhenReady();
+        new ResumeStore(this).save(sourceServer, sourcePath, position, player.getDuration(), player.getPlaybackState() == Player.STATE_ENDED);
+        playerView.setPlayer(null); player.release(); player = null;
+    }
+
+    private void showVlcTracks(boolean subtitles) {
+        if (!(player instanceof VlcPlayer)) return;
+        VlcPlayer vlc = (VlcPlayer) player;
+        org.videolan.libvlc.MediaPlayer.TrackDescription[] tracks = subtitles ? vlc.subtitles() : vlc.audioTracks();
+        if (tracks == null || tracks.length == 0) { showFeedback(getString(R.string.no_tracks)); return; }
+        String[] labels = new String[tracks.length];
+        for (int i = 0; i < tracks.length; i++) labels[i] = tracks[i].id == -1 ? getString(R.string.disabled) : tracks[i].name;
+        externalDialog = TvChoiceDialog.show(this, getString(subtitles ? R.string.subtitle_track : R.string.audio_track), labels,
+                index -> { if (player == vlc) { if (subtitles) vlc.selectSubtitle(tracks[index].id); else vlc.selectAudio(tracks[index].id); } });
+    }
+
+    private void showEngines() {
+        String[] labels = PlaybackEngine.labels(this);
+        labels[engine] = getString(R.string.engine_current, labels[engine]);
+        if (automatic) labels[PlaybackEngine.AUTO] = getString(R.string.engine_auto_enabled);
+        externalDialog = TvChoiceDialog.show(this, getString(R.string.playback_engine), labels,
+                engine, this::switchEngine);
+    }
+
+    private void switchEngine(int selected) {
+        int next = PlaybackEngine.initial(this, selected, title);
+        if (selected != PlaybackEngine.AUTO && next != selected) { showFeedback(getString(R.string.vlc_progressive_only)); return; }
+        PlaybackEngine.save(this, selected);
+        if ((selected == PlaybackEngine.AUTO) == automatic && (automatic || next == engine)
+                && player != null && player.getPlayerError() == null) return;
+        restartEngine(selected, next, false);
+    }
+
+    private void restartEngine(int selection, int active, boolean fallback) {
+        switching = true;
+        Bundle state = new Bundle();
+        savePlaybackState(state);
+        releasePlayer();
+        android.content.Intent intent = new android.content.Intent(this, PlayerActivity.class)
+                .putExtra("url", mediaLink.url()).putExtra("title", title).putExtra("engine", selection)
+                .putExtra("source_server", sourceServer).putExtra("source_path", sourcePath)
+                .putExtra("active_engine", active).putExtra("fallback_notice", fallback)
+                .putExtra("position", position)
+                .putExtra("playback_state", state);
+        startActivity(intent); finish();
+    }
+
+    private void showRecovery() {
+        externalDialog = TvChoiceDialog.show(this, getString(R.string.playback_options),
+                new String[]{getString(R.string.retry), getString(R.string.engine_media3), getString(R.string.engine_vlc),
+                        getString(R.string.engine_vlc_software)}, index -> {
+                    if (index == 0) { restartEngine(automatic ? PlaybackEngine.AUTO : engine,
+                            automatic ? PlaybackEngine.MEDIA3 : engine, false); }
+                    else switchEngine(index - 1);
+                });
+    }
+
+    @Override protected void onStart() { super.onStart(); stopping = false; startPlayback(); }
     @Override protected void onStop() {
         stopping = true; consumedKeys.clear(); resetTouch(); clearLockHint();
         if (lockButton != null) updateLockButton();
         if (optionsMenu != null) optionsMenu.dismiss();
-        if (player != null) {
-            position = player.getCurrentPosition(); play = player.getPlayWhenReady();
-            playerView.setPlayer(null); player.release(); player = null;
-        }
+        if (externalDialog != null) externalDialog.dismiss();
+        if (errorDialog != null) errorDialog.dismiss();
+        releasePlayer(); cancelSeek();
         super.onStop();
     }
     @Override protected void onSaveInstanceState(Bundle out) {
+        savePlaybackState(out);
+        super.onSaveInstanceState(out);
+    }
+
+    private void savePlaybackState(Bundle out) {
+        commitSeek();
+        out.putBoolean("automatic", automatic); out.putInt("active_engine", engine);
         out.putFloat("brightness", windowBrightness);
         out.putBoolean("locked", locked); out.putFloat("speed", speed);
         out.putLong("position", player == null ? position : player.getCurrentPosition());
-        out.putBoolean("play", player == null ? play : player.getPlayWhenReady()); super.onSaveInstanceState(out);
+        out.putBoolean("play", player == null ? play : player.getPlayWhenReady());
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
         if (event.getAction() == KeyEvent.ACTION_UP && consumedKeys.remove(key)) {
             if (key == KeyEvent.KEYCODE_BACK && !event.isCanceled()) handleBack();
+            int direction = key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : key == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : 0;
+            if (direction != 0 && input.seekKey(direction)) {
+                if (event.isCanceled()) cancelSeek(); else commitSeek();
+            }
             return true;
         }
         if (playerView == null || event.getAction() != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event);
@@ -451,17 +623,30 @@ public final class PlayerActivity extends Activity {
                     else { if (player.getPlaybackState() == Player.STATE_ENDED) player.seekTo(0); player.play(); }
                     showFeedback(player.getPlayWhenReady() ? getString(R.string.play) : getString(R.string.pause));
                 }
-            } else if (player.isCurrentMediaItemSeekable()
-                    && (event.getRepeatCount() == 0 || event.getEventTime() - lastSeekKeyTime > 180)) {
-                lastSeekKeyTime = event.getEventTime();
-                long target = PlaybackPolicy.seekTarget(player.getCurrentPosition(), player.getDuration(),
-                        key == KeyEvent.KEYCODE_DPAD_LEFT ? -10000 : 10000);
-                player.seekTo(target); showFeedback((key == KeyEvent.KEYCODE_DPAD_LEFT ? getString(R.string.seek_back) : getString(R.string.seek_forward))
-                        + "  ·  " + String.format(java.util.Locale.ROOT, "%02d:%02d", target / 60000, target / 1000 % 60));
+            } else if (player.isCurrentMediaItemSeekable()) {
+                int direction = key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
+                if (input.seek(player.getCurrentPosition(), player.getDuration(), direction,
+                        event.getEventTime() - event.getDownTime(), event.getEventTime(), event.getRepeatCount() == 0)) {
+                    showFeedback((direction < 0 ? getString(R.string.seek_back) : getString(R.string.seek_forward))
+                            + "  ·  " + PlaybackPolicy.time(input.pendingSeek()));
+                }
+                playerView.removeCallbacks(idleSeek);
+                playerView.postDelayed(idleSeek, PlaybackInput.SEEK_IDLE_MS);
             }
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private void commitSeek() {
+        if (playerView != null) playerView.removeCallbacks(idleSeek);
+        long target = input.finishSeek();
+        if (target >= 0 && player != null) player.seekTo(target);
+    }
+
+    private void cancelSeek() {
+        if (playerView != null) playerView.removeCallbacks(idleSeek);
+        input.cancelSeek();
     }
 
     @Override public void onBackPressed() { handleBack(); }
@@ -485,7 +670,7 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        resetTouch(); clearLockHint();
+        resetTouch(); clearLockHint(); cancelSeek();
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
         }

@@ -19,6 +19,13 @@ final class VideoPresentation {
 
     static float brightness(float value) { return Math.max(.02f, Math.min(1f, value)); }
 
+    static String vlcAspect(int mode, int width, int height) {
+        if (mode == FOUR_THREE) return "4:3";
+        if (mode == SIXTEEN_NINE) return "16:9";
+        if (mode == STRETCH && width > 0 && height > 0) return width + ":" + height;
+        return null;
+    }
+
     static String details(Format video, Format audio, String loading, String channels) {
         StringBuilder out = new StringBuilder();
         if (video != null) {

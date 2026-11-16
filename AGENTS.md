@@ -2,6 +2,8 @@
 
 - Standalone TV-only Android client; do not add a phone launcher/layout without user request.
 - Plain Java, minSdk23, Media3 1.3.1, ZXing 3.5.3, AGP8.5.2/JDK17, compile/target35.
+- Embedded LibVLC 3.6.5 is an optional progressive-file engine through a loopback-only media bridge.
+  Preserve shared transport security; native-source/license packaging is required before binary redistribution.
 - Build: `./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease`.
 - Keep keys, real passwords, tokens, signed media URLs, raw logs and device identifiers out of source/docs.
   `work/`, `local.properties`, Gradle caches and build outputs are ignored.

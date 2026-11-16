@@ -29,6 +29,8 @@ public final class PairingActivity extends Activity {
     private PairingServer server;
     private ImageView qr;
     private TextView info;
+    private android.widget.Button regenerate, manual;
+    private final PairingRenewal renewal = new PairingRenewal();
     private boolean delivered;
     private int generation;
 
@@ -49,10 +51,13 @@ public final class PairingActivity extends Activity {
         text.addView(TvStyle.text(this, getString(R.string.pair_title), 30, TvStyle.TEXT));
         info = TvStyle.text(this, getString(R.string.pair_generating), 16, TvStyle.MUTED);
         info.setPadding(0, dp(18), 0, dp(20)); text.addView(info);
-        text.addView(TvStyle.button(this, getString(R.string.pair_regenerate), v -> begin()));
-        text.addView(TvStyle.button(this, getString(R.string.pair_manual), v -> finish()));
+        regenerate = TvStyle.button(this, getString(R.string.pair_regenerate), v -> { renewal.reset(); begin(); });
+        manual = TvStyle.button(this, getString(R.string.pair_manual), v -> finish());
+        text.addView(regenerate); text.addView(manual);
         text.addView(TvStyle.text(this, getString(R.string.pair_notice), 12, TvStyle.MUTED));
         begin();
+        // While a code is live the phone does the work; the remote only needs the manual fallback.
+        manual.requestFocus();
     }
 
     private int dp(int n) { return TvStyle.dp(this, n); }
@@ -73,7 +78,7 @@ public final class PairingActivity extends Activity {
             if (address == null) throw new Exception(getString(R.string.pair_no_network));
             server = new PairingServer(address, asset("pairing.html"), asset("forge.min.js"),
                     text -> runOnUiThread(() -> { if (request == generation) receive(text); }),
-                    () -> runOnUiThread(() -> { if (request == generation && !isDestroyed() && !delivered) { qr.setImageDrawable(null); info.setText(getString(R.string.pair_expired)); } }));
+                    () -> runOnUiThread(() -> { if (request == generation && !isDestroyed() && !delivered) expired(); }));
             Map<EncodeHintType, Object> hints = new HashMap<>();
             hints.put(EncodeHintType.MARGIN, 2);
             BitMatrix m = new MultiFormatWriter().encode(server.url(), BarcodeFormat.QR_CODE, 640, 640, hints);
@@ -86,7 +91,15 @@ public final class PairingActivity extends Activity {
         } catch (Exception e) {
             stop(); qr.setImageDrawable(null);
             info.setText(e.getMessage() == null ? getString(R.string.pair_error) : e.getMessage());
+            regenerate.requestFocus();
         }
+    }
+
+    private void expired() {
+        // Each renewal is a new transient server; stop after a bounded number of unattended renewals.
+        if (renewal.renew()) { begin(); return; }
+        qr.setImageDrawable(null); info.setText(getString(R.string.pair_expired));
+        regenerate.requestFocus();
     }
 
     private static InetAddress address() throws Exception {
@@ -112,19 +125,21 @@ public final class PairingActivity extends Activity {
             String password = data.getString("password"); String otp = data.optString("otp");
             if (site.length() > 2048 || user.isEmpty() || user.length() > 256 || password.length() > 2048 || otp.length() > 16) throw new Exception();
             info.setText(getString(R.string.pair_received));
-            new AlertDialog.Builder(this).setTitle(getString(R.string.pair_confirm))
+            AlertDialog confirm = new AlertDialog.Builder(this).setTitle(getString(R.string.pair_confirm))
                     .setMessage(getString(R.string.pair_details, site, user))
                     .setNegativeButton(getString(R.string.reject), (a, b) -> finish())
                     .setPositiveButton(getString(R.string.confirm_fill), (a, b) -> {
                         Intent result = new Intent().putExtra("server", site).putExtra("username", user)
                                 .putExtra("password", password).putExtra("otp", otp);
                         setResult(RESULT_OK, result); finish();
-                    }).setOnCancelListener(x -> finish()).show();
-        } catch (Exception e) { info.setText(getString(R.string.pair_invalid)); }
+                    }).setOnCancelListener(x -> finish()).create();
+            confirm.setOnShowListener(x -> confirm.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus());
+            confirm.show();
+        } catch (Exception e) { info.setText(getString(R.string.pair_invalid)); regenerate.requestFocus(); }
     }
 
     private void stop() { if (server != null) { server.close(); server = null; } }
-    @Override protected void onRestart() { super.onRestart(); begin(); }
+    @Override protected void onRestart() { super.onRestart(); renewal.reset(); begin(); }
     @Override protected void onStop() { generation++; stop(); super.onStop(); }
     @Override protected void onDestroy() { stop(); super.onDestroy(); }
 }

@@ -1,0 +1,23 @@
+LibVLC-Android 3.6.5, unmodified Maven AAR
+Copyright VideoLAN and VLC contributors.
+License: GNU Lesser General Public License, version 2.1 or later.
+The full LGPL 2.1 text is included in LibVLC-LGPL-2.1.txt.
+
+Artifact and Java binding sources:
+https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.6.5/
+Upstream binding and native build scripts:
+https://code.videolan.org/videolan/libvlcjni
+VLC native sources (including bundled dependency/build information):
+https://code.videolan.org/videolan/vlc
+Native build identification from this AAR:
+3.0.22-rc1-37-gfe81489755
+
+LibVLC is dynamically loaded as shared libraries. This application does not
+modify LibVLC. Reverse engineering for debugging modifications of the LGPL
+library is not restricted by this application. Replace the library by building
+this application's published source with a compatible replacement AAR.
+
+Before redistributing a binary, archive the complete corresponding native
+source and build scripts for that artifact, including its bundled dependencies,
+and provide them in accordance with the applicable licenses. The Maven Java
+sources JAR alone is not the full native corresponding source.

@@ -1,7 +1,6 @@
 package site.openlist.player;
 
 import java.net.URI;
-import java.util.Locale;
 
 final class Policy {
     private Policy() {}
@@ -44,7 +43,7 @@ final class Policy {
     }
 
     static boolean video(String name) {
-        return name.toLowerCase(Locale.ROOT).matches(".*\\.(mp4|mkv|m4v|webm|mov|avi|ts|m2ts|m3u8|mpd|flv|wmv)$");
+        return MediaType.video(name);
     }
 
     static boolean mediaUrl(String url) {

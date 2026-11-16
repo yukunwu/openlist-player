@@ -11,32 +11,58 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /** Media redirects never carry credentials to a different origin. */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class MediaHttpDataSource extends BaseDataSource {
-    private final Map<String, String> headers;
-    private final String headerOrigin;
+    private final String originalUrl;
+    private final MediaLink link;
     private HttpURLConnection connection;
     private InputStream stream;
     private Uri uri;
     private long remaining;
     private boolean opened;
 
-    static DataSource.Factory factory(String url, Map<String, String> headers) {
-        return () -> new MediaHttpDataSource(url, headers);
+    static DataSource.Factory factory(MediaLink link) {
+        return () -> new MediaHttpDataSource(link);
     }
 
-    private MediaHttpDataSource(String origin, Map<String, String> headers) {
+    static LoopbackMediaServer.Factory loopbackFactory(MediaLink link) {
+        DataSource.Factory factory = factory(link);
+        return position -> {
+            DataSource source = factory.createDataSource();
+            long length = source.open(new DataSpec.Builder().setUri(link.url()).setPosition(position).build());
+            return new LoopbackMediaServer.Source() {
+                public long length() { return length; }
+                public int read(byte[] buffer, int size) throws IOException { return source.read(buffer, 0, size); }
+                public void close() throws IOException { source.close(); }
+            };
+        };
+    }
+
+    private MediaHttpDataSource(MediaLink link) {
         super(true);
-        headerOrigin = origin;
-        this.headers = new HashMap<>(headers);
+        originalUrl = link.url();
+        this.link = link;
     }
 
     @Override public long open(DataSpec spec) throws IOException {
+        String requested = spec.uri.toString();
+        // Only the original file URL may be renewed, never HLS/DASH child resources.
+        boolean renewable = link != null && (requested.equals(originalUrl) || requested.equals(link.url()));
+        String target = renewable ? link.url() : requested;
+        for (int attempt = 0; ; attempt++) {
+            try { return openOnce(spec.withUri(Uri.parse(target))); }
+            catch (MediaLink.HttpFailure error) {
+                if (!renewable || !MediaLink.refreshable(error.status) || attempt >= 2) throw error;
+                target = link.refresh(target, error.status);
+            }
+        }
+    }
+
+    private long openOnce(DataSpec spec) throws IOException {
         transferInitializing(spec);
         String target = spec.uri.toString();
         if (!Policy.mediaUrl(target)) throw new IOException("Unsupported media URL");
@@ -46,18 +72,10 @@ final class MediaHttpDataSource extends BaseDataSource {
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(15000);
                 connection.setReadTimeout(20000);
-                connection.setRequestProperty("User-Agent", "OpenListTV/0.1 Media3");
+                connection.setRequestProperty("User-Agent", "OpenListTV/" + BuildConfig.VERSION_NAME + " Media3");
                 connection.setRequestProperty("Accept-Encoding", "identity");
-                if (Policy.sameOrigin(headerOrigin, target)) {
-                    for (Map.Entry<String, String> e : headers.entrySet()) {
-                        String k = e.getKey();
-                        if (!k.equalsIgnoreCase("Host") && !k.equalsIgnoreCase("Range")
-                                && !k.equalsIgnoreCase("Accept-Encoding")
-                                && !k.equalsIgnoreCase("Connection") && !k.equalsIgnoreCase("Content-Length")) {
-                            connection.setRequestProperty(k, e.getValue());
-                        }
-                    }
-                }
+                // No OpenList authorization or caller-supplied headers enter media requests,
+                // including redirects and HLS/DASH child resources.
                 if (spec.position != 0 || spec.length != C.LENGTH_UNSET) {
                     String range = "bytes=" + spec.position + "-";
                     if (spec.length != C.LENGTH_UNSET) range += spec.position + spec.length - 1;
@@ -79,7 +97,7 @@ final class MediaHttpDataSource extends BaseDataSource {
                     uri = Uri.parse(target); remaining = 0; opened = true;
                     transferStarted(spec); return 0;
                 }
-                if (code != 200 && code != 206) throw new IOException("Media HTTP " + code);
+                if (code != 200 && code != 206) throw new MediaLink.HttpFailure(code);
                 uri = Uri.parse(target);
                 long length = -1;
                 try { length = Long.parseLong(connection.getHeaderField("Content-Length")); }

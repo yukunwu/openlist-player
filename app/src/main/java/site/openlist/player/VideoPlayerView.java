@@ -1,6 +1,7 @@
 package site.openlist.player;
 
 import android.content.Context;
+import androidx.media3.common.Player;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
@@ -12,11 +13,18 @@ final class VideoPlayerView extends PlayerView {
 
     VideoPlayerView(Context context) { super(context); }
 
+    @Override public void setPlayer(Player player) {
+        // Configure the native renderer before PlayerView attaches its output surface.
+        if (player instanceof VlcPlayer) ((VlcPlayer) player).setVideoMode(mode);
+        super.setPlayer(player);
+    }
+
     void setVideoMode(int requested) {
         mode = VideoPresentation.validMode(requested);
         setResizeMode(mode == VideoPresentation.STRETCH
                 ? AspectRatioFrameLayout.RESIZE_MODE_FILL : AspectRatioFrameLayout.RESIZE_MODE_FIT);
         if (content != null) super.onContentAspectRatioChanged(content, VideoPresentation.aspect(mode, sourceAspect));
+        if (getPlayer() instanceof VlcPlayer) ((VlcPlayer) getPlayer()).setVideoMode(mode);
     }
 
     @Override protected void onContentAspectRatioChanged(AspectRatioFrameLayout frame, float ratio) {

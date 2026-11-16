@@ -18,12 +18,34 @@ translations. File names and server-provided content are not translated.
 
 ## Features
 
+0.1.16 uses full-card red/white artwork and packages the TV banner as an opaque 640×360 PNG for legacy launchers,
+keeping the 16:9 card artwork separate from the square app icon.
+
+0.1.14 renews expired original-file links on HTTP 401/403/410 and resumes the same
+byte range for Media3 and VLC, with bounded retries. Network errors no longer
+trigger automatic decoder switching. The existing OpenList session must remain
+valid; external players and HLS/DASH child-resource renewal are not covered.
+
+0.1.13 provides embedded LibVLC alongside Media3; no separate VLC install is needed.
+New installations default to **Automatic**: Media3 → VLC hardware preferred → VLC software
+on reported playback/init errors (not native process crashes or silent buffering).
+Existing explicit engine preferences remain unchanged; choose **Engine → Automatic** to enable it.
+Choose a default in the sidebar, or long-press a file for a one-time choice.
+The player marks the active engine and applies picture ratios to VLC as well as Media3.
+VLC handles ordinary files; HLS/DASH stay on Media3. Pick the small `armeabi-v7a`
+APK for a 32-bit ARM TV or `arm64-v8a` for 64-bit ARM; the optional `universal`
+APK contains all four platforms. Install one APK only. Playback on the reported
+Android 6 TV is still unverified. See [LibVLC details](docs/LIBVLC.md).
+
 - Configurable OpenList server, password/optional OTP login or guest browsing.
 - TV manual entry or a phone-scanned one-time LAN configuration form, with explicit TV-side confirmation.
 - Paginated directory browsing and direct `raw_url` resolution using the OpenList API.
 - Media3 player with device-native decoders, playback controls, audio/subtitle selection via player UI.
 - Tap a video to play internally; long-press its file row (or hold remote OK) for an anchored internal/external
   player menu. External playback is available only for sources needing no additional HTTP headers.
+- External apps are listed in an in-app remote-friendly chooser: Up/Down to select, OK to open, Back to
+  cancel. This avoids OEM system choosers that do not support remote focus. Playback errors also offer
+  an external-player action. MKV codec support still depends on the device; see the compatibility notes.
 - Player header contains media metadata only; picture modes: original aspect, 4:3, 16:9 and stretch to fill.
 - Picture ratio and playback speed are compact bottom-right actions with anchored selection menus.
 - Phones use a left-side vertical swipe on empty video for playback-window brightness,
@@ -120,7 +142,7 @@ Use JDK 17, Android SDK platform 35 and an SDK path in the ignored `local.proper
 ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
 ```
 
-APK: `app/build/outputs/apk/debug/app-debug.apk`. The debug signer is for local testing only.
+APKs: `app/build/outputs/apk/debug/app-<abi>-debug.apk` (or `app-universal-debug.apk`). The debug signer is for local testing only.
 ### Signed release
 
 Release builds use the private properties file at `~/.config/openlist-tv/signing.properties`, or the path
@@ -132,7 +154,7 @@ Never commit the file, passwords or keystore; keep the directory private and bac
 ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
 ```
 
-Signed APK: `app/build/outputs/apk/release/app-release.apk`. Release uses R8/resource shrinking and is not
+Signed APKs: `app/build/outputs/apk/release/app-<abi>-release.apk` (or `app-universal-release.apk`). Release uses R8/resource shrinking and is not
 debuggable. Verify with Android SDK `apksigner verify --verbose --print-certs <apk>` before distribution.
 All future releases must reuse the same signing key and increase `versionCode` for upgrades.
 The release certificate differs from the debug certificate: it cannot replace the currently installed
@@ -195,7 +217,7 @@ this project currently distributes APKs directly through GitHub.
 ## Install on a TV
 
 ```sh
-adb -s <device> install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s <device> install -r app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
 adb -s <device> shell am start -n site.openlist.player/.MainActivity
 ```
 

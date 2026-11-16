@@ -31,12 +31,25 @@ jobs:
       - name: Package APKs
         shell: bash
         run: |
-          version=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle)
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/openlist-tv-${version}-debug.apk"
-          cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/openlist-tv-${version}-release-unsigned.apk"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "dist/openlist-tv-${version}-debug.apk"
-          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "dist/openlist-tv-${version}-release-unsigned.apk"
+          python3 - <<'PY'
+          import json, pathlib, shutil
+          for variant in ('debug', 'release'):
+              directory = pathlib.Path('app/build/outputs/apk') / variant
+              metadata = json.loads((directory / 'output-metadata.json').read_text())
+              assert metadata['elements'], 'No APK outputs'
+              for element in metadata['elements']:
+                  abi = next((f['value'] for f in element['filters'] if f['filterType'] == 'ABI'), 'universal')
+                  version = element['versionName']
+                  suffix = 'debug' if variant == 'debug' else 'release-unsigned'
+                  shutil.copy2(directory / element['outputFile'], f'dist/openlist-tv-{version}-{abi}-{suffix}.apk')
+          PY
+          for apk in dist/*-debug.apk; do
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$apk"
+          done
+          for apk in dist/*-release-unsigned.apk; do
+            "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$apk"
+          done
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -115,6 +128,7 @@ jobs:
           Automated Android build (Android 6.0 / API 23+).
 
           - `release.apk`: optimized APK signed with the project's stable production certificate.
+          - Pick `armeabi-v7a` for 32-bit ARM TVs, `arm64-v8a` for 64-bit ARM, or `universal` when unsure. Install one APK, not all of them.
           - `CERTIFICATE.txt`: public signing certificate fingerprints and verification result.
           - `SHA256SUMS.txt`: APK checksum.
 

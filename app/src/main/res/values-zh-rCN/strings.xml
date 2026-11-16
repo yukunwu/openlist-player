@@ -1,4 +1,22 @@
 <resources>
+    <string name="playback_network_detail">错误：%1$s\n媒体请求失败。疑似过期的文件链接会尝试自动刷新；可能已达到刷新上限，或网络、网盘服务、OpenList 登录不可用。请检查网络或重新打开文件，切换解码内核不能修复无法访问的链接。</string>
+    <string name="engine_auto">自动（Media3 → VLC 硬解 → 软解）</string>
+    <string name="engine_auto_enabled">自动回退（已启用）</string>
+    <string name="engine_current">%1$s（当前生效）</string>
+    <string name="engine_fallback">播放失败，正在切换至 %1$s</string>
+    <string name="automatic_active">自动 · %1$s</string>
+    <string name="engine_media3">Media3</string>
+    <string name="engine_vlc">VLC（硬解优先）</string>
+    <string name="engine_vlc_software">VLC（软件解码）</string>
+    <string name="playback_engine">内核</string>
+    <string name="default_engine">默认播放内核</string>
+    <string name="playback_options">播放选项</string>
+    <string name="vlc_progressive_only">VLC 当前支持普通视频文件，HLS/DASH 使用 Media3。</string>
+    <string name="audio_track">音轨</string>
+    <string name="subtitle_track">字幕</string>
+    <string name="no_tracks">暂时没有可选轨道。</string>
+    <string name="disabled">关闭</string>
+    <string name="open_source_licenses">开源许可证</string>
     <string name="library">"文件库"</string>
     <string name="up">"上一级"</string>
     <string name="refresh">"刷新"</string>
@@ -54,9 +72,9 @@
     <string name="external_player">"外部播放器"</string>
     <string name="resolving">"正在获取播放地址…"</string>
     <string name="no_media_url">"该文件没有可用的 HTTP(S) 播放地址"</string>
-    <string name="headers_internal">"此源需要额外请求头，请使用内置播放器"</string>
     <string name="choose_player">"选择播放器（会向所选应用提供播放链接）"</string>
     <string name="install_player">"请先安装 Just Player、VLC 等播放器"</string>
+    <string name="external_player_unavailable">"无法打开此播放器，请选择其他播放器或检查其权限。"</string>
     <string name="resolve_error">"无法获取播放地址"</string>
     <string name="ok">"知道了"</string>
     <string name="network_timeout">"连接超时，请检查网络与 OpenList 服务"</string>
@@ -83,11 +101,11 @@
     <string name="pair_regenerate">"重新生成"</string>
     <string name="pair_manual">"返回手动输入"</string>
     <string name="pair_no_network">"未找到局域网 IPv4 地址，请连接 Wi-Fi 或有线网络后重试。"</string>
-    <string name="pair_expired">"配对已过期，请重新生成。"</string>
+    <string name="pair_expired">"配对已过期，按确认键重新生成。"</string>
     <string name="pair_error">"无法开启配对，请返回手动输入。"</string>
     <string name="pair_confirm">"使用手机发送的配置？"</string>
     <string name="reject">"拒绝"</string>
-    <string name="confirm_fill">"确认并填写"</string>
+    <string name="confirm_fill">"确认并登录"</string>
     <string name="pair_invalid">"收到的配置无效，请重新生成二维码。"</string>
     <string name="invalid_server">"请输入完整的 HTTP(S) 服务器地址，不要附带账号或参数"</string>
     <string name="invalid_filename">"无效文件名"</string>
@@ -97,8 +115,8 @@
     <string name="original_ratio">"原始比例"</string>
     <string name="stretch_ratio">"拉伸铺满"</string>
     <string name="pair_notice">"仅在可信局域网使用；HTTP 配对页面不防中间人篡改。\n二维码是临时密钥，请勿拍照分享。"</string>
-    <string name="pair_received">"已收到配置，配对通道已关闭。\n请核对服务器与用户名。"</string>
-    <string name="pair_steps">"1. 手机和电视连接同一局域网\n2. 用浏览器扫码填写地址与账号\n3. 发送后回到电视确认\n\n配对标识：%1$s   ·   3 分钟有效"</string>
+    <string name="pair_received">"已收到配置，配对通道已关闭。"</string>
+    <string name="pair_steps">"手机连接同一局域网，扫码填写并发送，\n然后在电视上确认。\n\n配对标识：%1$s   ·   过期自动刷新"</string>
     <string name="pair_details">"服务器：%1$s\n用户名：%2$s\n密码不会显示或保存。"</string>
     <string name="playback_error_detail">"错误：%1$s\n可能是链接过期、网盘限速、网络异常，或电视不支持此编码。返回文件库重新打开可获取新链接。"</string>
     <string name="folder_counts">"%1$d 文件夹  ·  %2$d 视频"</string>
@@ -108,4 +126,6 @@
     <string name="api_auth">"没有访问权限或登录已过期，请重新登录（%1$d）"</string>
     <string name="api_error">"OpenList 返回错误 %1$d，请检查账号、目录权限或存储状态"</string>
     <string name="channels">"%1$d 声道"</string>
+    <string name="resume_from">"从 %1$s 继续播放"</string>
+    <string name="start_over">"从头播放"</string>
 </resources>

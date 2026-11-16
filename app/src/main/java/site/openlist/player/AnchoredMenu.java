@@ -30,7 +30,7 @@ final class AnchoredMenu {
             item.setContentDescription(labels[i]);
             item.setGravity(Gravity.CENTER_VERTICAL); item.setPadding(pad * 2, 0, pad * 2, 0);
             item.setBackground(TvStyle.browserFocus(true, i == selected));
-            item.setFocusable(true); item.setClickable(true);
+            item.setFocusableInTouchMode(true); item.setClickable(true);
             item.setOnKeyListener((v, key, event) -> {
                 if (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT) return true;
                 if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) {
